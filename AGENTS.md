@@ -8,6 +8,8 @@
   [`ios/overlay/renpy_player_compat.py`](ios/overlay/renpy_player_compat.py), gated on the
   game's Ren'Py version (`config.script_version`) where needed.
 - Fixes must work for every game made with that Ren'Py version, not only the one that failed.
+- The one exception: `./generate_tts.sh` adds `game/zz_tts_voice.rpy` and `game/tts_voice/` to a
+  game (the user's choice, so the iOS app isn't involved). It changes no file of the game's own.
 
 ## How the app runs games
 
@@ -54,5 +56,34 @@
   cache magic is bumped so old cached bytecode isn't reused.
 - Screen properties with no value (a bare `xpos` line) → compiled as `None`, like old
   Ren'Py's `str(source)` did. 8.6.2 raised "TypeError: source must be a string,
-  renpy.ast.PyExpr, or ast.Module" (Double Perception 6.6, Ren'Py 7.4.10). Done by
+  renpy.ast.PyExpr, or ast.Module" (seen with Ren'Py 7.4.10). Done by
   wrapping `renpy.python.py_compile` (and the copy `renpy.pyanalysis` imported).
+
+## Spoken dialogue (`generate_tts.sh`)
+
+`tts/` is git-ignored, so a fresh clone doesn't have it. Our code is all outside it, in `scripts/`.
+To get everything that's needed (Apple Silicon Mac):
+
+1. `brew install uv ffmpeg`
+2. `scripts/setup.sh` (with the signing variables above) for the Ren'Py 8.6.2 SDK in `.cache/`.
+3. `scripts/setup_tts.sh --models`: Python 3.12 packages into `tts/.venv` (from the lock file in
+   `scripts/tts_server/`, including the spaCy English model and espeak-ng), and Kokoro
+   (`mlx-community/Kokoro-82M-bf16`, 340 MB).
+4. Only for recordings (`Marcus: a.wav`): `scripts/setup_tts.sh --clone` also downloads
+   `mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16` (4.2 GB) and
+   `mlx-community/whisper-large-v3-turbo-asr-fp16` (1.5 GB).
+5. `tts/voices.yaml` and `tts/voices/` (recordings) are the user's and exist nowhere else: restore them
+   from a backup, or run `./generate_tts.sh --yaml` for a new file with guessed voices. Never delete or
+   overwrite them.
+
+`generate_tts.sh` runs `setup_tts.sh` itself (a second when nothing changed), and missing models
+download on first use, so steps 3 and 4 only do it ahead of time. Models are in the Hugging Face cache.
+
+How it works, its files and limits are in [`TTS.md`](TTS.md). When changing it:
+
+- Line ids are the engine's translate identifiers, so dialogue is read by the SDK with the compat
+  fixes. Ren'Py's `dialogue` command can't be used: it finds nothing in archive-only games.
+- The server runs on port 8191, only while clips are made. MLX wants a single thread.
+- Breeze TTS 2 (a copy of `Silly/tts` in `tts/`) was tried and sounded much worse than Kokoro. No LLM.
+- To test playback on the Mac use a real window: with `SDL_VIDEODRIVER=dummy` voices don't play.
+- espeak-ng fails silently when its data path is longer than 160 characters, so not in deep folders.

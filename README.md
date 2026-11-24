@@ -61,6 +61,11 @@ backups, but saves are backed up. Installing over the existing app keeps its sav
 If you change `ios/overlay/main.m`, run `scripts/setup.sh` again. It re-applies the
 overlay without regenerating the project. `--force` regenerates the project from scratch.
 
+## Spoken dialogue
+
+`./generate_tts.sh` gives games voices: it speaks their dialogue on the Mac and adds the clips to the
+game folders. See [TTS.md](TTS.md).
+
 ## Notes and limits
 
 - **Engine version:** games run on Ren'Py 8.6.2. Games made with Ren'Py 8.x generally work.
