@@ -208,21 +208,26 @@ static NSURL *RPGameSavesURL(RPGame *game) {
 // When the app is sent to the background, Ren'Py saves the game to _reload-1 and loads
 // it on the next start (00keymap.rpy, _load_reload_game). Moving it to _reload-2, as
 // Ren'Py itself does once it has loaded it, starts the game at the main menu instead.
+// Ren'Py writes every save to each save location, and 00sync.rpy adds <savedir>/sync,
+// so the copy there has to go too or the game still resumes from it.
 static void RPDiscardResumeSave(RPGame *game) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *saves = RPGameSavesURL(game);
-    NSURL *resume = [saves URLByAppendingPathComponent:@"_reload-1-LT1.save"];
-    NSURL *kept = [saves URLByAppendingPathComponent:@"_reload-2-LT1.save"];
 
-    if (![fm fileExistsAtPath:resume.path]) {
-        return;
-    }
+    for (NSURL *dir in @[saves, [saves URLByAppendingPathComponent:@"sync" isDirectory:YES]]) {
+        NSURL *resume = [dir URLByAppendingPathComponent:@"_reload-1-LT1.save"];
+        NSURL *kept = [dir URLByAppendingPathComponent:@"_reload-2-LT1.save"];
 
-    [fm removeItemAtURL:kept error:nil];
-    NSError *error = nil;
-    if (![fm moveItemAtURL:resume toURL:kept error:&error]) {
-        NSLog(@"RenPy Player: couldn't move %@ aside: %@", resume.path, error);
-        [fm removeItemAtURL:resume error:nil];
+        if (![fm fileExistsAtPath:resume.path]) {
+            continue;
+        }
+
+        [fm removeItemAtURL:kept error:nil];
+        NSError *error = nil;
+        if (![fm moveItemAtURL:resume toURL:kept error:&error]) {
+            NSLog(@"RenPy Player: couldn't move %@ aside: %@", resume.path, error);
+            [fm removeItemAtURL:resume error:nil];
+        }
     }
 }
 
@@ -581,6 +586,10 @@ static RPGame *RPAutostartGame(void) {
     NSArray *games = [RPScanGames(RPUserGamesURL(), YES) arrayByAddingObjectsFromArray:RPScanGames(RPBundledGamesURL(), NO)];
     for (RPGame *game in games) {
         if ([game.key isEqualToString:wanted]) {
+            // RENPY_PLAYER_FRESH=1 does what "Start Fresh" in the long-press menu does.
+            if (getenv("RENPY_PLAYER_FRESH")) {
+                RPDiscardResumeSave(game);
+            }
             return game;
         }
     }
