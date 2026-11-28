@@ -531,6 +531,57 @@ def patch_hold_to_skip(renpy):
     renpy.config.periodic_callbacks.append(hold.periodic)
 
 
+def patch_synced_persistent(renpy):
+    """
+    scripts/sync_saves.py copies the persistent data of the player's other
+    devices into <savedir>/sync-inbox/. Merge it in when the game starts, the
+    way Ren'Py merges persistent data from several save locations, so seen
+    text, unlocks and endings carry over. Each device keeps its own preferences.
+    """
+
+    init = renpy.savelocation.init
+    if getattr(init, "_renpy_player", False):
+        return
+
+    def merge_inbox():
+        inbox = os.path.join(renpy.config.savedir, "sync-inbox")
+        if not os.path.isdir(inbox):
+            return
+
+        merged = False
+        for name in sorted(os.listdir(inbox)):
+            fn = os.path.join(inbox, name)
+            if not name.endswith(".persistent"):
+                continue
+
+            # None if it's unreadable or signed by a device that isn't trusted
+            # yet; keep it for the next start (the next sync replaces it).
+            other = renpy.persistent.load(fn)
+            if other is None:
+                continue
+
+            other.__dict__.pop("_preferences", None)
+            (getattr(other, "_changed", None) or {}).pop("_preferences", None)
+            renpy.persistent.merge(other)
+            merged = True
+            os.unlink(fn)
+
+        if merged:
+            renpy.persistent.save()
+
+    def player_init():
+        init()
+        try:
+            merge_inbox()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+
+    player_init._renpy_player = True
+
+    renpy.savelocation.init = player_init
+
+
 def apply(renpy):
     patch_loader(renpy)
     patch_script(renpy)
@@ -539,6 +590,7 @@ def apply(renpy):
     patch_comparisons(renpy)
     patch_missing_expressions(renpy)
     patch_hold_to_skip(renpy)
+    patch_synced_persistent(renpy)
 
 
 def install():

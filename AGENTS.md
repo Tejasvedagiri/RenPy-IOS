@@ -65,6 +65,17 @@
   with their own longpress action aren't affected; `SayBehavior`/`DismissBehavior` hold
   focus during dialogue, so those don't count as buttons. Done by wrapping
   `renpy.display.behavior.skipping` plus a periodic callback.
+- `./install.sh` builds and installs on every paired, reachable iPhone and iPad
+  (`scripts/device_udid.sh --all`); `DEVICE=<name or UDID>` limits it to one.
+- Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
+  (`--no-saves` skips it; it can also be run alone). Save slots: newest mtime wins, never
+  deleted (`_reload`/`_tracesave` and logs stay per device). `persistent` can't just be
+  overwritten, so the other devices' copies go to `saves/<game>/sync-inbox/` and
+  `patch_synced_persistent` merges them with `renpy.persistent.merge()` when the game
+  starts (preferences stay per device). Ren'Py signs saves per device
+  (`Documents/security_keys.txt` on iOS); the sync adds the other devices' verifying keys
+  so their saves load without the "unknown token" prompt and their persistent isn't
+  rejected. Pulled copies are kept in `.cache/saves-backup/` (last 10).
 
 ## Spoken dialogue (`generate_tts.sh`)
 
