@@ -582,6 +582,82 @@ def patch_synced_persistent(renpy):
     renpy.savelocation.init = player_init
 
 
+def fullscreen_window_backgrounds(renpy):
+    """
+    The names of window styles that fill the screen while their background is
+    a plain image smaller than the screen. A plain image isn't stretched, so it
+    shows as a dark band across the top. Seen when a game makes its say window
+    full-screen with `background None`, and the template's leftover
+    `style window: variant "small"` puts gui/phone/textbox.png back on phones.
+    """
+
+    rv = []
+
+    for name in ("window", "nvl_window"):
+        try:
+            s = getattr(renpy.store.style, name)
+            bg = s.background
+        except Exception:
+            continue
+
+        if not isinstance(bg, renpy.display.im.ImageBase):
+            continue
+
+        # ysize sets yminimum (and ymaximum).
+        ymin = s.yminimum
+        if not (s.yfill or (isinstance(ymin, (int, float)) and ymin >= renpy.config.screen_height)):
+            continue
+
+        try:
+            height = renpy.display.im.load_surface(bg).get_height()
+        except Exception:
+            continue
+
+        if height < renpy.config.screen_height:
+            rv.append(name)
+
+    return rv
+
+
+def patch_fullscreen_window_background(renpy):
+    """
+    Drops the background of a full-screen window style when it's a plain image
+    smaller than the screen (see fullscreen_window_backgrounds).
+    """
+
+    style = renpy.style
+    if getattr(style.build_styles, "_renpy_player", False):
+        return
+
+    def fix():
+        try:
+            names = fullscreen_window_backgrounds(renpy)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return False
+
+        for name in names:
+            print("RenPy Player: dropped the background of full-screen style", name)
+            setattr(getattr(renpy.store.style, name), "background", None)
+
+        return bool(names)
+
+    def wrap(build):
+        def player_build(*args, **kwargs):
+            rv = build(*args, **kwargs)
+            if fix():
+                # Styles that inherit the background have to be rebuilt.
+                rv = build(*args, **kwargs)
+            return rv
+
+        player_build._renpy_player = True
+        return player_build
+
+    style.build_styles = wrap(style.build_styles)
+    style.rebuild = wrap(style.rebuild)
+
+
 def apply(renpy):
     patch_loader(renpy)
     patch_script(renpy)
@@ -591,6 +667,7 @@ def apply(renpy):
     patch_missing_expressions(renpy)
     patch_hold_to_skip(renpy)
     patch_synced_persistent(renpy)
+    patch_fullscreen_window_background(renpy)
 
 
 def install():

@@ -65,6 +65,12 @@
   with their own longpress action aren't affected; `SayBehavior`/`DismissBehavior` hold
   focus during dialogue, so those don't count as buttons. Done by wrapping
   `renpy.display.behavior.skipping` plus a periodic callback.
+- All games → a `window`/`nvl_window` style that fills the screen with a plain image
+  smaller than the screen as its background loses that background. Plain images aren't
+  stretched, so it showed as a dark band across the top on iPhones: the game made its say
+  window full-screen with `background None`, and the template's leftover
+  `style window: variant "small"` put `gui/phone/textbox.png` back (seen with Ren'Py 8.3.7;
+  any phone shows it). Done by wrapping `renpy.style.build_styles` and `rebuild`.
 - `./install.sh` builds and installs on every paired, reachable iPhone and iPad
   (`scripts/device_udid.sh --all`); `DEVICE=<name or UDID>` limits it to one.
 - Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
