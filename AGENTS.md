@@ -58,6 +58,13 @@
   Ren'Py's `str(source)` did. 8.6.2 raised "TypeError: source must be a string,
   renpy.ast.PyExpr, or ast.Module" (seen with Ren'Py 7.4.10). Done by
   wrapping `renpy.python.py_compile` (and the copy `renpy.pyanalysis` imported).
+- All games → holding a finger still for `config.longpress_duration` skips like holding
+  CTRL until the finger is lifted, and also queues a "dismiss" every periodic tick so
+  unseen text keeps advancing (CTRL-skip alone stalls there). "dismiss" doesn't select
+  choice buttons. The release doesn't click. Presses on buttons/bars, drags, and buttons
+  with their own longpress action aren't affected; `SayBehavior`/`DismissBehavior` hold
+  focus during dialogue, so those don't count as buttons. Done by wrapping
+  `renpy.display.behavior.skipping` plus a periodic callback.
 
 ## Spoken dialogue (`generate_tts.sh`)
 

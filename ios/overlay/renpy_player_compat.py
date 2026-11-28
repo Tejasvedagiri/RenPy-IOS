@@ -411,6 +411,126 @@ def patch_missing_expressions(renpy):
         renpy.pyanalysis.py_compile = player_py_compile
 
 
+class HoldToSkip(object):
+    """
+    Holding a finger still on the screen skips like holding CTRL does on the
+    desktop, until the finger is lifted. CTRL-skipping stops at text that hasn't
+    been seen (unless "skip unseen" is on), so it also keeps clicking, the way
+    holding the mouse button down would. Choice menus still need a real tap.
+    Presses on buttons and bars, drags, and buttons with their own longpress
+    action are left alone.
+    """
+
+    def __init__(self, renpy):
+        self.renpy = renpy
+        self.down_time = None
+        self.down_pos = None
+        self.skipping = False
+        self.last_click = 0
+
+    def event(self, ev):
+        renpy = self.renpy
+        pygame = renpy.display.core.pygame
+
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+            self.down_time = renpy.display.core.get_time()
+            self.down_pos = ev.pos
+            self.stop()
+
+        elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            self.down_time = None
+            self.stop()
+
+        elif ev.type == pygame.MOUSEMOTION and self.down_time is not None:
+            x, y = ev.pos
+            dx, dy = x - self.down_pos[0], y - self.down_pos[1]
+            if (dx * dx + dy * dy) ** 0.5 > renpy.config.longpress_radius:
+                self.down_time = None
+
+    def periodic(self):
+        renpy = self.renpy
+        interface = renpy.display.interface
+
+        if interface is None or not getattr(interface, "touch", False):
+            return
+
+        if self.skipping:
+            # The release was swallowed by ignore_touch, so it never reached event().
+            if not interface.ignore_touch:
+                self.stop()
+                return
+
+            # "dismiss" advances dialogue and pauses, but doesn't select buttons.
+            now = renpy.display.core.get_time()
+            if now - self.last_click >= renpy.config.skip_delay / 1000.0:
+                self.last_click = now
+                renpy.exports.queue_event("dismiss")
+            return
+
+        if self.down_time is None:
+            return
+
+        if renpy.display.core.get_time() - self.down_time < renpy.config.longpress_duration:
+            return
+
+        self.down_time = None
+
+        # A button's own longpress, or a press on a button or bar. The
+        # click-to-continue behaviors also take focus, so they don't count.
+        if interface.ignore_touch:
+            return
+
+        behavior = renpy.display.behavior
+        focused = renpy.display.focus.get_focused()
+        if focused is not None and not isinstance(focused, (behavior.SayBehavior, behavior.DismissBehavior)):
+            return
+
+        # The same checks as holding CTRL (renpy.display.behavior.skipping).
+        if not renpy.config.allow_skipping or not renpy.store._skipping:
+            return
+        if (interface.text_rect is not None) and not renpy.config.skip_during_text:
+            return
+
+        renpy.exports.vibrate(renpy.config.longpress_vibrate)
+        # Ignore the rest of the touch, so lifting the finger doesn't click.
+        interface.after_longpress()
+
+        self.skipping = True
+        self.last_click = renpy.display.core.get_time()
+        renpy.config.skipping = "slow"
+        renpy.exports.restart_interaction()
+
+    def stop(self):
+        if not self.skipping:
+            return
+
+        self.skipping = False
+        if self.renpy.config.skipping == "slow":
+            self.renpy.config.skipping = None
+            self.renpy.exports.restart_interaction()
+
+
+def patch_hold_to_skip(renpy):
+    """
+    Touch screens have no CTRL key, so a long press skips instead.
+    """
+
+    skipping = renpy.display.behavior.skipping
+    if getattr(skipping, "_renpy_player", False):
+        return
+
+    hold = HoldToSkip(renpy)
+
+    def player_skipping(ev):
+        hold.event(ev)
+        return skipping(ev)
+
+    player_skipping._renpy_player = True
+
+    renpy.display.behavior.skipping = player_skipping
+    renpy.config.periodic_callbacks.append(hold.periodic)
+
+
 def apply(renpy):
     patch_loader(renpy)
     patch_script(renpy)
@@ -418,6 +538,7 @@ def apply(renpy):
     patch_dict_views(renpy)
     patch_comparisons(renpy)
     patch_missing_expressions(renpy)
+    patch_hold_to_skip(renpy)
 
 
 def install():
