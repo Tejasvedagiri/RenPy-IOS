@@ -12,3 +12,7 @@ games/*
 xcuserdata/
 DerivedData/
 __pycache__/
+
+# ./generate_tts.sh
+generate_tts.log
+/tts/

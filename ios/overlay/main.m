@@ -201,6 +201,36 @@ static NSArray<RPGame *> *RPScanGames(NSURL *folder, BOOL removable) {
     return games;
 }
 
+static NSURL *RPGameSavesURL(RPGame *game) {
+    return [RPSavesURL() URLByAppendingPathComponent:game.key isDirectory:YES];
+}
+
+// When the app is sent to the background, Ren'Py saves the game to _reload-1 and loads
+// it on the next start (00keymap.rpy, _load_reload_game). Moving it to _reload-2, as
+// Ren'Py itself does once it has loaded it, starts the game at the main menu instead.
+// Ren'Py writes every save to each save location, and 00sync.rpy adds <savedir>/sync,
+// so the copy there has to go too or the game still resumes from it.
+static void RPDiscardResumeSave(RPGame *game) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *saves = RPGameSavesURL(game);
+
+    for (NSURL *dir in @[saves, [saves URLByAppendingPathComponent:@"sync" isDirectory:YES]]) {
+        NSURL *resume = [dir URLByAppendingPathComponent:@"_reload-1-LT1.save"];
+        NSURL *kept = [dir URLByAppendingPathComponent:@"_reload-2-LT1.save"];
+
+        if (![fm fileExistsAtPath:resume.path]) {
+            continue;
+        }
+
+        [fm removeItemAtURL:kept error:nil];
+        NSError *error = nil;
+        if (![fm moveItemAtURL:resume toURL:kept error:&error]) {
+            NSLog(@"RenPy Player: couldn't move %@ aside: %@", resume.path, error);
+            [fm removeItemAtURL:resume error:nil];
+        }
+    }
+}
+
 #pragma mark - Library UI
 
 @interface RPLibraryViewController : UITableViewController <UIDocumentPickerDelegate>
@@ -286,7 +316,7 @@ static NSArray<RPGame *> *RPScanGames(NSURL *folder, BOOL removable) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0 && _userGames.count) {
-        return @"Add more games through the Files app (RenPy Player › games) or the + button. Swipe left to delete.";
+        return @"Add more games through the Files app (RenPy Player › games) or the + button. Swipe left to delete, or touch and hold for more.";
     }
     return nil;
 }
@@ -318,8 +348,53 @@ static NSArray<RPGame *> *RPScanGames(NSURL *folder, BOOL removable) {
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [self launch:[self gamesInSection:indexPath.section][indexPath.row]];
+}
+
+// Long press: start the game without resuming where it was when the app was last closed.
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+                                        point:(CGPoint)point {
     RPGame *game = [self gamesInSection:indexPath.section][indexPath.row];
 
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+                                                   previewProvider:nil
+                                                    actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
+
+        [actions addObject:[UIAction actionWithTitle:@"Continue"
+                                               image:[UIImage systemImageNamed:@"play.fill"]
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+            [self launch:game];
+        }]];
+
+        UIAction *fresh = [UIAction actionWithTitle:@"Start Fresh"
+                                              image:[UIImage systemImageNamed:@"arrow.counterclockwise"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
+            RPDiscardResumeSave(game);
+            [self launch:game];
+        }];
+        fresh.subtitle = @"Main menu instead of the last session. Saves are kept.";
+        [actions addObject:fresh];
+
+        if (game.removable) {
+            UIAction *delete = [UIAction actionWithTitle:@"Delete"
+                                                   image:[UIImage systemImageNamed:@"trash"]
+                                              identifier:nil
+                                                 handler:^(UIAction *a) {
+                [self confirmDelete:game completion:^(BOOL ok) {}];
+            }];
+            delete.attributes = UIMenuElementAttributesDestructive;
+            [actions addObject:delete];
+        }
+
+        return [UIMenu menuWithTitle:@"" children:actions];
+    }];
+}
+
+- (void)launch:(RPGame *)game {
     NSMutableDictionary *lastPlayed =
         [[NSUserDefaults.standardUserDefaults dictionaryForKey:RPLastPlayedKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     lastPlayed[game.key] = [NSDate date];
@@ -511,6 +586,10 @@ static RPGame *RPAutostartGame(void) {
     NSArray *games = [RPScanGames(RPUserGamesURL(), YES) arrayByAddingObjectsFromArray:RPScanGames(RPBundledGamesURL(), NO)];
     for (RPGame *game in games) {
         if ([game.key isEqualToString:wanted]) {
+            // RENPY_PLAYER_FRESH=1 does what "Start Fresh" in the long-press menu does.
+            if (getenv("RENPY_PLAYER_FRESH")) {
+                RPDiscardResumeSave(game);
+            }
             return game;
         }
     }
@@ -524,7 +603,7 @@ static int RPPlayerMain(int argc, char **argv) {
 
     RPGame *game = RPAutostartGame() ?: RPChooseGame();
 
-    NSURL *saves = [RPSavesURL() URLByAppendingPathComponent:game.key isDirectory:YES];
+    NSURL *saves = RPGameSavesURL(game);
     [NSFileManager.defaultManager createDirectoryAtURL:saves withIntermediateDirectories:YES attributes:nil error:nil];
 
     // Picked up by the patched path_to_logdir() in base/main.py, since bundled

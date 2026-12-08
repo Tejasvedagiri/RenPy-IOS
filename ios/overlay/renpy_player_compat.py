@@ -411,6 +411,253 @@ def patch_missing_expressions(renpy):
         renpy.pyanalysis.py_compile = player_py_compile
 
 
+class HoldToSkip(object):
+    """
+    Holding a finger still on the screen skips like holding CTRL does on the
+    desktop, until the finger is lifted. CTRL-skipping stops at text that hasn't
+    been seen (unless "skip unseen" is on), so it also keeps clicking, the way
+    holding the mouse button down would. Choice menus still need a real tap.
+    Presses on buttons and bars, drags, and buttons with their own longpress
+    action are left alone.
+    """
+
+    def __init__(self, renpy):
+        self.renpy = renpy
+        self.down_time = None
+        self.down_pos = None
+        self.skipping = False
+        self.last_click = 0
+
+    def event(self, ev):
+        renpy = self.renpy
+        pygame = renpy.display.core.pygame
+
+        if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+            self.down_time = renpy.display.core.get_time()
+            self.down_pos = ev.pos
+            self.stop()
+
+        elif ev.type == pygame.MOUSEBUTTONUP and ev.button == 1:
+            self.down_time = None
+            self.stop()
+
+        elif ev.type == pygame.MOUSEMOTION and self.down_time is not None:
+            x, y = ev.pos
+            dx, dy = x - self.down_pos[0], y - self.down_pos[1]
+            if (dx * dx + dy * dy) ** 0.5 > renpy.config.longpress_radius:
+                self.down_time = None
+
+    def periodic(self):
+        renpy = self.renpy
+        interface = renpy.display.interface
+
+        if interface is None or not getattr(interface, "touch", False):
+            return
+
+        if self.skipping:
+            # The release was swallowed by ignore_touch, so it never reached event().
+            if not interface.ignore_touch:
+                self.stop()
+                return
+
+            # "dismiss" advances dialogue and pauses, but doesn't select buttons.
+            now = renpy.display.core.get_time()
+            if now - self.last_click >= renpy.config.skip_delay / 1000.0:
+                self.last_click = now
+                renpy.exports.queue_event("dismiss")
+            return
+
+        if self.down_time is None:
+            return
+
+        if renpy.display.core.get_time() - self.down_time < renpy.config.longpress_duration:
+            return
+
+        self.down_time = None
+
+        # A button's own longpress, or a press on a button or bar. The
+        # click-to-continue behaviors also take focus, so they don't count.
+        if interface.ignore_touch:
+            return
+
+        behavior = renpy.display.behavior
+        focused = renpy.display.focus.get_focused()
+        if focused is not None and not isinstance(focused, (behavior.SayBehavior, behavior.DismissBehavior)):
+            return
+
+        # The same checks as holding CTRL (renpy.display.behavior.skipping).
+        if not renpy.config.allow_skipping or not renpy.store._skipping:
+            return
+        if (interface.text_rect is not None) and not renpy.config.skip_during_text:
+            return
+
+        renpy.exports.vibrate(renpy.config.longpress_vibrate)
+        # Ignore the rest of the touch, so lifting the finger doesn't click.
+        interface.after_longpress()
+
+        self.skipping = True
+        self.last_click = renpy.display.core.get_time()
+        renpy.config.skipping = "slow"
+        renpy.exports.restart_interaction()
+
+    def stop(self):
+        if not self.skipping:
+            return
+
+        self.skipping = False
+        if self.renpy.config.skipping == "slow":
+            self.renpy.config.skipping = None
+            self.renpy.exports.restart_interaction()
+
+
+def patch_hold_to_skip(renpy):
+    """
+    Touch screens have no CTRL key, so a long press skips instead.
+    """
+
+    skipping = renpy.display.behavior.skipping
+    if getattr(skipping, "_renpy_player", False):
+        return
+
+    hold = HoldToSkip(renpy)
+
+    def player_skipping(ev):
+        hold.event(ev)
+        return skipping(ev)
+
+    player_skipping._renpy_player = True
+
+    renpy.display.behavior.skipping = player_skipping
+    renpy.config.periodic_callbacks.append(hold.periodic)
+
+
+def patch_synced_persistent(renpy):
+    """
+    scripts/sync_saves.py copies the persistent data of the player's other
+    devices into <savedir>/sync-inbox/. Merge it in when the game starts, the
+    way Ren'Py merges persistent data from several save locations, so seen
+    text, unlocks and endings carry over. Each device keeps its own preferences.
+    """
+
+    init = renpy.savelocation.init
+    if getattr(init, "_renpy_player", False):
+        return
+
+    def merge_inbox():
+        inbox = os.path.join(renpy.config.savedir, "sync-inbox")
+        if not os.path.isdir(inbox):
+            return
+
+        merged = False
+        for name in sorted(os.listdir(inbox)):
+            fn = os.path.join(inbox, name)
+            if not name.endswith(".persistent"):
+                continue
+
+            # None if it's unreadable or signed by a device that isn't trusted
+            # yet; keep it for the next start (the next sync replaces it).
+            other = renpy.persistent.load(fn)
+            if other is None:
+                continue
+
+            other.__dict__.pop("_preferences", None)
+            (getattr(other, "_changed", None) or {}).pop("_preferences", None)
+            renpy.persistent.merge(other)
+            merged = True
+            os.unlink(fn)
+
+        if merged:
+            renpy.persistent.save()
+
+    def player_init():
+        init()
+        try:
+            merge_inbox()
+        except Exception:
+            import traceback
+            traceback.print_exc()
+
+    player_init._renpy_player = True
+
+    renpy.savelocation.init = player_init
+
+
+def fullscreen_window_backgrounds(renpy):
+    """
+    The names of window styles that fill the screen while their background is
+    a plain image smaller than the screen. A plain image isn't stretched, so it
+    shows as a dark band across the top. Seen when a game makes its say window
+    full-screen with `background None`, and the template's leftover
+    `style window: variant "small"` puts gui/phone/textbox.png back on phones.
+    """
+
+    rv = []
+
+    for name in ("window", "nvl_window"):
+        try:
+            s = getattr(renpy.store.style, name)
+            bg = s.background
+        except Exception:
+            continue
+
+        if not isinstance(bg, renpy.display.im.ImageBase):
+            continue
+
+        # ysize sets yminimum (and ymaximum).
+        ymin = s.yminimum
+        if not (s.yfill or (isinstance(ymin, (int, float)) and ymin >= renpy.config.screen_height)):
+            continue
+
+        try:
+            height = renpy.display.im.load_surface(bg).get_height()
+        except Exception:
+            continue
+
+        if height < renpy.config.screen_height:
+            rv.append(name)
+
+    return rv
+
+
+def patch_fullscreen_window_background(renpy):
+    """
+    Drops the background of a full-screen window style when it's a plain image
+    smaller than the screen (see fullscreen_window_backgrounds).
+    """
+
+    style = renpy.style
+    if getattr(style.build_styles, "_renpy_player", False):
+        return
+
+    def fix():
+        try:
+            names = fullscreen_window_backgrounds(renpy)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return False
+
+        for name in names:
+            print("RenPy Player: dropped the background of full-screen style", name)
+            setattr(getattr(renpy.store.style, name), "background", None)
+
+        return bool(names)
+
+    def wrap(build):
+        def player_build(*args, **kwargs):
+            rv = build(*args, **kwargs)
+            if fix():
+                # Styles that inherit the background have to be rebuilt.
+                rv = build(*args, **kwargs)
+            return rv
+
+        player_build._renpy_player = True
+        return player_build
+
+    style.build_styles = wrap(style.build_styles)
+    style.rebuild = wrap(style.rebuild)
+
+
 def apply(renpy):
     patch_loader(renpy)
     patch_script(renpy)
@@ -418,6 +665,9 @@ def apply(renpy):
     patch_dict_views(renpy)
     patch_comparisons(renpy)
     patch_missing_expressions(renpy)
+    patch_hold_to_skip(renpy)
+    patch_synced_persistent(renpy)
+    patch_fullscreen_window_background(renpy)
 
 
 def install():
