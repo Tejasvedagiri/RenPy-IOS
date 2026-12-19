@@ -22,12 +22,12 @@ Zip files are **not** read by the app. Unzip them first, or let `sync.sh` do it.
 ## Syncing from the NAS
 
 ```sh
-games/sync.sh             # copy new/changed games from the NAS's /home/tejas/renpy_games
+games/sync.sh             # copy new/changed games from the NAS's /home/tejas/Games/renpy
 games/sync.sh --dry-run   # preview
 games/sync.sh --delete    # also delete local games that aren't on the NAS (including HelloWorld!)
 ```
 
-It reads the SMB mount (`~/ugreen_nas/renpy_games`) and falls back to rsync over SSH.
+It reads the SMB mount (`~/ugreen_nas/Games/renpy`) and falls back to rsync over SSH.
 Top-level `*.zip` files on the NAS are unzipped into their own folder.
 
 Everything in here except this README is git-ignored.
