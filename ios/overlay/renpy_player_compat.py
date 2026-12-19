@@ -742,8 +742,34 @@ def patch_no_network(renpy):
     renpy.exports.open_url = player_open_url
 
 
+def patch_newer_game_version(renpy):
+    """
+    Games made with a newer Ren'Py than the app's see that version in
+    renpy.version_tuple, so checks like `if renpy.version_tuple < (8, 6, 3, 0):
+    raise ...` in python early don't stop them (seen with Ren'Py 8.6.3).
+    """
+
+    Script = renpy.script.Script
+    load_script = Script.load_script
+
+    def player_load_script(self):
+        version = game_script_version(renpy)
+        engine = renpy.version_tuple
+
+        if version and len(version) >= 3 and tuple(version[:3]) > tuple(engine[:3]):
+            reported = type(engine)(*(tuple(version[:3]) + (engine[3],)))
+            print("RenPy Player: reporting Ren'Py version", reported[:3], "for the game")
+            renpy.version_tuple = reported
+            renpy.exports.version_tuple = reported
+
+        return load_script(self)
+
+    Script.load_script = player_load_script
+
+
 def apply(renpy):
     patch_loader(renpy)
+    patch_newer_game_version(renpy)
     patch_script(renpy)
     patch_imports(renpy)
     patch_dict_views(renpy)

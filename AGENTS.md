@@ -71,6 +71,11 @@
   window full-screen with `background None`, and the template's leftover
   `style window: variant "small"` put `gui/phone/textbox.png` back (seen with Ren'Py 8.3.7;
   any phone shows it). Done by wrapping `renpy.style.build_styles` and `rebuild`.
+- Games made with a newer Ren'Py than 8.6.2 → `renpy.version_tuple` reports the game's
+  version (from `script_version`), so `if renpy.version_tuple < (8, 6, 3, 0): raise ...` in
+  `python early` doesn't stop them (seen with 8.6.3, which isn't released yet). Their shipped
+  `.rpyc` files don't load on 8.6.2 ("PyExpr was given an invalid value"), so the `.rpy`
+  files are compiled on the first launch. Done by wrapping `Script.load_script`.
 - All games → no network access: name lookups, `connect`/`connect_ex`/`sendto` to
   anything but loopback raise OSError, and `renpy.open_url` (so `OpenURL`) does nothing.
   Covers game code, `renpy.fetch`, urllib and requests. Done in `patch_no_network` by
