@@ -10,7 +10,8 @@ into RenPy Player:
   * lets base/main.py write logs next to each game's saves,
   * installs ios/overlay/renpy_player_compat.py (fixes for games made with
     older Ren'Py versions),
-  * sets the bundle id / team.
+  * sets the bundle id / team, and the increased memory limit entitlement
+    (ios/overlay/RenPyPlayer.entitlements).
 
 Safe to run more than once.
 """
@@ -27,6 +28,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OVERLAY = os.path.join(ROOT, "ios", "overlay")
 
 GAMES_PHASE_NAME = "Bundle games"
+ENTITLEMENTS = "RenPyPlayer.entitlements"
 
 LOGDIR_PATCH = """    import renpy  # @UnresolvedImport
 
@@ -112,6 +114,12 @@ def patch_build_settings(text, bundle_id, team):
             f"DEVELOPMENT_TEAM = {pbxproj_string(team)};",
             block,
         )
+        block = re.sub(r"\n\s*CODE_SIGN_ENTITLEMENTS = [^;]*;", "", block)
+        block = block.replace(
+            "\n" + indent + "INFOPLIST_FILE",
+            f"\n{indent}CODE_SIGN_ENTITLEMENTS = {ENTITLEMENTS};\n{indent}INFOPLIST_FILE",
+            1,
+        )
         return block
 
     text = re.sub(
@@ -192,6 +200,7 @@ def main():
     with open(pbxproj, "w") as f:
         f.write(text)
 
+    shutil.copy(os.path.join(OVERLAY, ENTITLEMENTS), os.path.join(project, ENTITLEMENTS))
     patch_info_plist(project, args.display_name)
     patch_main_py(project)
 

@@ -25,6 +25,11 @@
   the app's `Documents/games` with `devicectl device copy to`. It skips unchanged files by
   mtime, so the staging copy in `.cache/games-stage` uses hard links to keep mtimes.
   `./install.sh --no-games` skips the copy, `--games-only` skips the build.
+- The app has the increased memory limit entitlement (`ios/overlay/RenPyPlayer.entitlements`,
+  set by `apply_overlay.py`). Without it iOS allows about 3.4 GB on an iPhone 18 Pro and kills
+  the app with signal 9 and no crash report or traceback when a scene goes over, e.g. a scene
+  built from many 3840×2160 layers. With it the limit is about 5.9 GB. To check how close a game
+  gets, log `os_proc_available_memory()` (via ctypes) on the device.
 - `setup.sh` rewrites signing settings, so always pass them:
   `TEAM_ID=4YB4ZBB6A3 BUNDLE_ID=com.tejasvedagiri.renpyplayer scripts/setup.sh`.
   Without them the build fails with "requires a development team".
