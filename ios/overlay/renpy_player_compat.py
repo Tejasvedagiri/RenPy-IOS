@@ -658,6 +658,90 @@ def patch_fullscreen_window_background(renpy):
     style.rebuild = wrap(style.rebuild)
 
 
+def is_local_host(host):
+    """
+    True for loopback addresses and "localhost", the only hosts games may reach.
+    """
+
+    import ipaddress
+
+    if isinstance(host, bytes):
+        host = host.decode("utf-8", "replace")
+    host = str(host).split("%")[0]
+
+    if host.lower() in ("localhost", "localhost.", ""):
+        return True
+
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def patch_no_network(renpy):
+    """
+    The app never talks to the internet: name lookups and connections to
+    anything but this device fail, and opening a URL does nothing. Covers game
+    code, renpy.fetch, urllib and requests, which all go through socket.
+    """
+
+    import errno
+    import socket
+
+    if getattr(socket.getaddrinfo, "_renpy_player", False):
+        return
+
+    def blocked(what):
+        print("RenPy Player: blocked network access to", what)
+        return OSError(errno.ENETUNREACH, "Network access is disabled in RenPy Player")
+
+    def check_address(sock, address):
+        if sock.family in (socket.AF_INET, socket.AF_INET6):
+            host = address[0] if isinstance(address, tuple) else address
+            if not is_local_host(host):
+                raise blocked(host)
+
+    def wrap_address(name, address_index):
+        method = getattr(socket.socket, name)
+
+        def player_method(self, *args):
+            check_address(self, args[address_index])
+            return method(self, *args)
+
+        setattr(socket.socket, name, player_method)
+
+    wrap_address("connect", 0)
+    wrap_address("connect_ex", 0)
+    # sendto(data, address) or sendto(data, flags, address).
+    sendto = socket.socket.sendto
+
+    def player_sendto(self, *args):
+        check_address(self, args[-1])
+        return sendto(self, *args)
+
+    socket.socket.sendto = player_sendto
+
+    def wrap_lookup(name):
+        lookup = getattr(socket, name)
+
+        def player_lookup(host, *args, **kwargs):
+            if not is_local_host(host if host is not None else ""):
+                raise socket.gaierror(socket.EAI_NONAME, "Network access is disabled in RenPy Player")
+            return lookup(host, *args, **kwargs)
+
+        player_lookup._renpy_player = True
+        setattr(socket, name, player_lookup)
+
+    for name in ("getaddrinfo", "gethostbyname", "gethostbyname_ex"):
+        wrap_lookup(name)
+
+    def player_open_url(url):
+        print("RenPy Player: blocked opening", url)
+
+    # Game code's renpy is renpy.exports, so OpenURL calls this too.
+    renpy.exports.open_url = player_open_url
+
+
 def apply(renpy):
     patch_loader(renpy)
     patch_script(renpy)
@@ -668,6 +752,7 @@ def apply(renpy):
     patch_hold_to_skip(renpy)
     patch_synced_persistent(renpy)
     patch_fullscreen_window_background(renpy)
+    patch_no_network(renpy)
 
 
 def install():

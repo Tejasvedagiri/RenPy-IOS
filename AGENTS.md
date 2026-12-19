@@ -71,6 +71,10 @@
   window full-screen with `background None`, and the template's leftover
   `style window: variant "small"` put `gui/phone/textbox.png` back (seen with Ren'Py 8.3.7;
   any phone shows it). Done by wrapping `renpy.style.build_styles` and `rebuild`.
+- All games → no network access: name lookups, `connect`/`connect_ex`/`sendto` to
+  anything but loopback raise OSError, and `renpy.open_url` (so `OpenURL`) does nothing.
+  Covers game code, `renpy.fetch`, urllib and requests. Done in `patch_no_network` by
+  wrapping `socket`; native code (StoreKit, only if a game calls `iap`) isn't covered.
 - `./install.sh` builds and installs on every paired, reachable iPhone and iPad
   (`scripts/device_udid.sh --all`); `DEVICE=<name or UDID>` limits it to one.
 - Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
