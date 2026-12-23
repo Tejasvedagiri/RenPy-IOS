@@ -791,3 +791,51 @@ def install():
         apply(renpy)
 
     renpy.import_all = player_import_all
+def patch_language_gui_rebuild(renpy):
+    """
+    Ren'Py 8.4.1 started re-running every `define gui.*` statement whenever the
+    language changes, including the first time at startup. Older games can
+    rebind names those defines use after init (e.g. `_p = "movie.webm"` in an
+    init 900 block breaks `define gui.about = _p(...)`), and the error leaves
+    the game's deferred styles unapplied ("Style 'quick_bar_box' does not
+    exist", seen with Ren'Py 8.0.3). For those games only gui.rebuild()
+    re-runs the defines, as it did in their engine.
+    """
+
+    translation = renpy.translation
+    change_language = translation.change_language
+
+    if getattr(change_language, "_renpy_player", False):
+        return
+
+    redefine = renpy.ast.redefine
+    skip_gui = []
+
+    def player_redefine(stores):
+        # gui._apply_rebuild redefines store.gui, then runs the gui.variant
+        # functions, which still run.
+        if skip_gui and list(stores) == ["store.gui"]:
+            return
+
+        return redefine(stores)
+
+    def player_change_language(language, force=False, rebuild=False):
+        version = game_script_version(renpy)
+
+        if rebuild or not version or version >= (8, 4, 1):
+            return change_language(language, force=force, rebuild=rebuild)
+
+        skip_gui.append(True)
+
+        try:
+            return change_language(language, force=force, rebuild=rebuild)
+        finally:
+            skip_gui.pop()
+
+    player_change_language._renpy_player = True
+    renpy.ast.redefine = player_redefine
+    translation.change_language = player_change_language
+    renpy.exports.change_language = player_change_language
+
+
+    patch_language_gui_rebuild(renpy)

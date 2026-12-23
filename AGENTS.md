@@ -90,6 +90,13 @@
 - Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
   (`--no-saves` skips it; it can also be run alone). Save slots: newest mtime wins, never
   deleted (`_reload`/`_tracesave` and logs stay per device). `persistent` can't just be
+- Games made before Ren'Py 8.4.1 → changing the language (including the first time, at startup)
+  doesn't re-run the game's `define gui.*` statements; only `gui.rebuild()` does, as in their
+  engine. 8.4.1 started re-running them, which broke games that rebind a name those defines use
+  after init (`_p = "movie.webm"` in `init 900` vs `define gui.about = _p(...)`); the error left
+  the game's styles unapplied ("Style 'quick_bar_box' does not exist", seen with Ren'Py 8.0.3).
+  Done by wrapping `renpy.translation.change_language` and skipping `renpy.ast.redefine` of
+  `store.gui` inside it; `gui.variant` functions still run.
   overwritten, so the other devices' copies go to `saves/<game>/sync-inbox/` and
   `patch_synced_persistent` merges them with `renpy.persistent.merge()` when the game
   starts (preferences stay per device). Ren'Py signs saves per device
