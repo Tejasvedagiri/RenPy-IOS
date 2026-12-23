@@ -70,6 +70,11 @@
   with their own longpress action aren't affected; `SayBehavior`/`DismissBehavior` hold
   focus during dialogue, so those don't count as buttons. Done by wrapping
   `renpy.display.behavior.skipping` plus a periodic callback.
+- All games → the on-screen keyboard can be put away during text input (`renpy.input`): a tap
+  outside the input's line closes it, and so does the iPad's hide key; a tap on the line opens it
+  again. 8.6.2 reopened it every frame while an input was shown, and iPhone keyboards have no hide
+  key. A hardware keyboard isn't affected. Done in `patch_screen_keyboard` by wrapping
+  `Interface.update_text_rect` and `renpy.display.behavior.skipping`.
 - All games → a `window`/`nvl_window` style that fills the screen with a plain image
   smaller than the screen as its background loses that background. Plain images aren't
   stretched, so it showed as a dark band across the top on iPhones: the game made its say
@@ -85,11 +90,6 @@
   anything but loopback raise OSError, and `renpy.open_url` (so `OpenURL`) does nothing.
   Covers game code, `renpy.fetch`, urllib and requests. Done in `patch_no_network` by
   wrapping `socket`; native code (StoreKit, only if a game calls `iap`) isn't covered.
-- `./install.sh` builds and installs on every paired, reachable iPhone and iPad
-  (`scripts/device_udid.sh --all`); `DEVICE=<name or UDID>` limits it to one.
-- Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
-  (`--no-saves` skips it; it can also be run alone). Save slots: newest mtime wins, never
-  deleted (`_reload`/`_tracesave` and logs stay per device). `persistent` can't just be
 - Games made before Ren'Py 8.4.1 → changing the language (including the first time, at startup)
   doesn't re-run the game's `define gui.*` statements; only `gui.rebuild()` does, as in their
   engine. 8.4.1 started re-running them, which broke games that rebind a name those defines use
@@ -97,6 +97,11 @@
   the game's styles unapplied ("Style 'quick_bar_box' does not exist", seen with Ren'Py 8.0.3).
   Done by wrapping `renpy.translation.change_language` and skipping `renpy.ast.redefine` of
   `store.gui` inside it; `gui.variant` functions still run.
+- `./install.sh` builds and installs on every paired, reachable iPhone and iPad
+  (`scripts/device_udid.sh --all`); `DEVICE=<name or UDID>` limits it to one.
+- Saves sync between devices: after installing, `./install.sh` runs `scripts/sync_saves.py`
+  (`--no-saves` skips it; it can also be run alone). Save slots: newest mtime wins, never
+  deleted (`_reload`/`_tracesave` and logs stay per device). `persistent` can't just be
   overwritten, so the other devices' copies go to `saves/<game>/sync-inbox/` and
   `patch_synced_persistent` merges them with `renpy.persistent.merge()` when the game
   starts (preferences stay per device). Ren'Py signs saves per device

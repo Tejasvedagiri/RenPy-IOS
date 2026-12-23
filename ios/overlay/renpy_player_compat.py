@@ -531,6 +531,121 @@ def patch_hold_to_skip(renpy):
     renpy.config.periodic_callbacks.append(hold.periodic)
 
 
+class ScreenKeyboard(object):
+    """
+    While a text input is shown, Ren'Py opens the on-screen keyboard again as
+    soon as it closes, so it couldn't be put away (iPhone keyboards have no
+    hide key, and the iPad's did nothing). Now a tap outside the input closes
+    it, and so does the iPad's hide key. It stays closed until the input is
+    tapped again.
+    """
+
+    def __init__(self, renpy):
+        self.renpy = renpy
+        # The keyboard has been seen on screen for this input.
+        self.shown = False
+        # The player put the keyboard away.
+        self.hidden = False
+
+    def key(self):
+        key = self.renpy.display.core.pygame.key
+        if not key.has_screen_keyboard_support():
+            return None
+        return key
+
+    def event(self, ev):
+        renpy = self.renpy
+        pygame = renpy.display.core.pygame
+        interface = renpy.display.interface
+
+        if ev.type != pygame.MOUSEBUTTONDOWN or ev.button != 1:
+            return
+        if interface is None or interface.text_rect is None:
+            return
+
+        key = self.key()
+        if key is None:
+            return
+
+        # The input's text can be narrow (or empty), so the whole width of the
+        # screen around its line counts as the input.
+        x, y = renpy.display.draw.get_mouse_pos()
+        _rx, ry, _rw, rh = interface.text_rect
+        pad = max(rh, renpy.config.screen_height * 0.05)
+
+        if ry - pad <= y <= ry + rh + pad:
+            if self.hidden:
+                self.hidden = False
+                key.start_text_input()
+
+        elif not self.hidden and key.is_screen_keyboard_shown():
+            self.hidden = True
+            self.shown = False
+            key.stop_text_input()
+
+    def update_text_rect(self, interface, update_text_rect):
+        renpy = self.renpy
+        key = self.key()
+
+        if key is None:
+            return update_text_rect(interface)
+
+        if interface.keyboard_focused and (interface.text_rect is not None or renpy.store._text_rect is not None):
+            if key.is_screen_keyboard_shown():
+                self.shown = True
+            elif self.shown:
+                # Closed with the iPad's hide key (SDL stops text input then).
+                self.shown = False
+                self.hidden = True
+
+        if not self.hidden:
+            rv = update_text_rect(interface)
+        else:
+            start_text_input = key.start_text_input
+            key.start_text_input = lambda: None
+
+            try:
+                rv = update_text_rect(interface)
+            finally:
+                key.start_text_input = start_text_input
+
+        # The input is gone; the next one opens the keyboard again.
+        if interface.old_text_rect is None:
+            self.shown = False
+            self.hidden = False
+
+        return rv
+
+
+def patch_screen_keyboard(renpy):
+    """
+    Lets the player put the on-screen keyboard away during text input.
+    """
+
+    Interface = renpy.display.core.Interface
+    update_text_rect = Interface.update_text_rect
+
+    if getattr(update_text_rect, "_renpy_player", False):
+        return
+
+    keyboard = ScreenKeyboard(renpy)
+    skipping = renpy.display.behavior.skipping
+
+    def player_update_text_rect(self):
+        return keyboard.update_text_rect(self, update_text_rect)
+
+    # Called with every event, after the mouse position is updated.
+    def player_skipping(ev):
+        keyboard.event(ev)
+        return skipping(ev)
+
+    player_update_text_rect._renpy_player = True
+    player_skipping._renpy_player = True
+
+    Interface.update_text_rect = player_update_text_rect
+    renpy.display.behavior.skipping = player_skipping
+
+
 def patch_synced_persistent(renpy):
     """
     scripts/sync_saves.py copies the persistent data of the player's other
@@ -767,30 +882,6 @@ def patch_newer_game_version(renpy):
     Script.load_script = player_load_script
 
 
-def apply(renpy):
-    patch_loader(renpy)
-    patch_newer_game_version(renpy)
-    patch_script(renpy)
-    patch_imports(renpy)
-    patch_dict_views(renpy)
-    patch_comparisons(renpy)
-    patch_missing_expressions(renpy)
-    patch_hold_to_skip(renpy)
-    patch_synced_persistent(renpy)
-    patch_fullscreen_window_background(renpy)
-    patch_no_network(renpy)
-
-
-def install():
-    import renpy
-
-    import_all = renpy.import_all
-
-    def player_import_all():
-        import_all()
-        apply(renpy)
-
-    renpy.import_all = player_import_all
 def patch_language_gui_rebuild(renpy):
     """
     Ren'Py 8.4.1 started re-running every `define gui.*` statement whenever the
@@ -838,4 +929,29 @@ def patch_language_gui_rebuild(renpy):
     renpy.exports.change_language = player_change_language
 
 
+def apply(renpy):
+    patch_loader(renpy)
+    patch_newer_game_version(renpy)
+    patch_script(renpy)
+    patch_imports(renpy)
+    patch_dict_views(renpy)
+    patch_comparisons(renpy)
+    patch_missing_expressions(renpy)
+    patch_hold_to_skip(renpy)
+    patch_screen_keyboard(renpy)
+    patch_synced_persistent(renpy)
+    patch_fullscreen_window_background(renpy)
+    patch_no_network(renpy)
     patch_language_gui_rebuild(renpy)
+
+
+def install():
+    import renpy
+
+    import_all = renpy.import_all
+
+    def player_import_all():
+        import_all()
+        apply(renpy)
+
+    renpy.import_all = player_import_all
